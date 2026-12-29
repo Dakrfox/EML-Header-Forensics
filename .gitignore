@@ -1,3 +1,10 @@
 /target
 *.eml
 !/tests/fixtures/*.eml
+
+
+# Added by cargo
+#
+# already existing elements were commented out
+
+#/target
