@@ -1,16 +1,16 @@
 mod app;
-mod barra;
-mod dialogos;
-mod estado;
-mod inicio;
-mod tabla;
-mod tema;
+mod dialogs;
+mod home;
+mod state;
+mod table;
+mod theme;
+mod toolbar;
 
 #[cfg(test)]
-mod pruebas;
+mod tests;
 
-pub fn iniciar() -> eframe::Result {
-    let opciones = eframe::NativeOptions {
+pub fn start() -> eframe::Result {
+    let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 700.0])
             .with_min_inner_size([640.0, 420.0])
@@ -19,9 +19,9 @@ pub fn iniciar() -> eframe::Result {
     };
     eframe::run_native(
         "EML Header Forensics",
-        opciones,
+        options,
         Box::new(|cc| {
-            tema::preparar(&cc.egui_ctx);
+            theme::setup(&cc.egui_ctx);
             Ok(Box::new(app::App::default()))
         }),
     )

@@ -4,275 +4,275 @@ use std::time::Duration;
 
 use eframe::egui::{self, ViewportCommand};
 
-use super::estado::{Estado, leer_correo};
-use super::{barra, dialogos, inicio, tabla, tema};
-use crate::{analisis, exportar, modelo::Informe};
+use super::state::{State, read_email};
+use super::{dialogs, home, table, theme, toolbar};
+use crate::{analysis, export, model::Report};
 
-pub enum Accion {
-    PedirAbrir,
-    ExportarCsv,
-    ExportarJson,
-    IrAHoja(usize),
-    AgregarFila,
-    PedirQuitar(usize),
-    Editado,
+pub enum Action {
+    RequestOpen,
+    ExportCsv,
+    ExportJson,
+    GoToSheet(usize),
+    AddRow,
+    RequestRemove(usize),
+    Edited,
 }
 
-pub enum Pregunta {
-    Abrir(PathBuf),
-    Cerrar,
-    Quitar(usize),
+pub enum Question {
+    Open(PathBuf),
+    Close,
+    Remove(usize),
 }
 
-pub struct Aviso {
-    pub texto: String,
-    pub es_error: bool,
+pub struct Notice {
+    pub text: String,
+    pub is_error: bool,
 }
 
 #[derive(Default)]
 pub struct App {
-    pub estado: Estado,
-    pub pregunta: Option<Pregunta>,
-    pub aviso: Option<Aviso>,
-    cierre_confirmado: bool,
-    analizando: Option<Receiver<Result<Informe, String>>>,
+    pub state: State,
+    pub question: Option<Question>,
+    pub notice: Option<Notice>,
+    close_confirmed: bool,
+    analyzing: Option<Receiver<Result<Report, String>>>,
 }
 
-fn analizar_archivo(ruta: &Path) -> Result<Informe, String> {
-    let (nombre, bytes) = leer_correo(ruta)?;
-    analisis::analizar(&nombre, &bytes).map_err(|e| e.to_string())
+fn analyze_file(path: &Path) -> Result<Report, String> {
+    let (name, bytes) = read_email(path)?;
+    analysis::analyze(&name, &bytes).map_err(|e| e.to_string())
 }
 
 impl App {
-    pub fn solicitar_apertura(&mut self, ruta: PathBuf) {
-        if self.ocupada() {
+    pub fn request_open(&mut self, path: PathBuf) {
+        if self.busy() {
             return;
         }
-        if self.estado.sin_exportar {
-            self.pregunta = Some(Pregunta::Abrir(ruta));
+        if self.state.unexported {
+            self.question = Some(Question::Open(path));
         } else {
-            self.abrir(ruta);
+            self.open(path);
         }
     }
 
-    pub fn ocupada(&self) -> bool {
-        self.analizando.is_some()
+    pub fn busy(&self) -> bool {
+        self.analyzing.is_some()
     }
 
-    fn abrir(&mut self, ruta: PathBuf) {
-        let (envio, recepcion) = channel();
+    fn open(&mut self, path: PathBuf) {
+        let (sender, receiver) = channel();
         std::thread::spawn(move || {
-            let _ = envio.send(analizar_archivo(&ruta));
+            let _ = sender.send(analyze_file(&path));
         });
-        self.analizando = Some(recepcion);
-        self.aviso = None;
+        self.analyzing = Some(receiver);
+        self.notice = None;
     }
 
-    pub fn recoger_analisis(&mut self) {
-        let Some(recepcion) = &self.analizando else {
+    pub fn poll_analysis(&mut self) {
+        let Some(receiver) = &self.analyzing else {
             return;
         };
-        let resultado = match recepcion.try_recv() {
-            Ok(resultado) => resultado,
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err("El análisis se interrumpió.".to_owned()),
+            Err(TryRecvError::Disconnected) => Err("The analysis was interrupted.".to_owned()),
         };
-        self.analizando = None;
-        match resultado {
-            Ok(informe) => self.estado.cargar(informe),
-            Err(texto) => self.avisar(texto, true),
+        self.analyzing = None;
+        match result {
+            Ok(report) => self.state.load(report),
+            Err(text) => self.notify(text, true),
         }
     }
 
-    fn avisar(&mut self, texto: String, es_error: bool) {
-        self.aviso = Some(Aviso { texto, es_error });
+    fn notify(&mut self, text: String, is_error: bool) {
+        self.notice = Some(Notice { text, is_error });
     }
 
-    fn ejecutar(&mut self, accion: Accion, marco: &eframe::Frame) {
-        match accion {
-            Accion::PedirAbrir => {
-                if let Some(ruta) = dialogos::elegir_correo(marco) {
-                    self.solicitar_apertura(ruta);
+    fn run(&mut self, action: Action, frame: &eframe::Frame) {
+        match action {
+            Action::RequestOpen => {
+                if let Some(path) = dialogs::pick_email(frame) {
+                    self.request_open(path);
                 }
             }
-            Accion::ExportarCsv => self.exportar_csv(marco),
-            Accion::ExportarJson => self.exportar_json(marco),
-            Accion::IrAHoja(hoja) => self.estado.hoja = hoja,
-            Accion::AgregarFila => self.estado.agregar_fila(),
-            Accion::PedirQuitar(fila) => self.pregunta = Some(Pregunta::Quitar(fila)),
-            Accion::Editado => self.estado.sin_exportar = true,
+            Action::ExportCsv => self.export_csv(frame),
+            Action::ExportJson => self.export_json(frame),
+            Action::GoToSheet(sheet) => self.state.sheet = sheet,
+            Action::AddRow => self.state.add_row(),
+            Action::RequestRemove(row) => self.question = Some(Question::Remove(row)),
+            Action::Edited => self.state.unexported = true,
         }
     }
 
-    fn exportar_csv(&mut self, marco: &eframe::Frame) {
-        if self.estado.informe.is_none() {
+    fn export_csv(&mut self, frame: &eframe::Frame) {
+        if self.state.report.is_none() {
             return;
         }
-        if let Some(carpeta) = dialogos::elegir_carpeta(marco) {
-            self.exportar_con("Exportación CSV", |informe| {
-                let rutas = exportar::a_csv(informe, &carpeta)?;
-                let destino = rutas.first().and_then(|r| r.parent()).unwrap_or(&carpeta);
+        if let Some(folder) = dialogs::pick_folder(frame) {
+            self.export_with("CSV export", |report| {
+                let paths = export::to_csv(report, &folder)?;
+                let target = paths.first().and_then(|r| r.parent()).unwrap_or(&folder);
                 Ok(format!(
-                    "Se guardaron {} archivos CSV en {}",
-                    rutas.len(),
-                    destino.display()
+                    "Saved {} CSV files to {}",
+                    paths.len(),
+                    target.display()
                 ))
             });
         }
     }
 
-    fn exportar_json(&mut self, marco: &eframe::Frame) {
-        let Some(informe) = &self.estado.informe else {
+    fn export_json(&mut self, frame: &eframe::Frame) {
+        let Some(report) = &self.state.report else {
             return;
         };
-        if let Some(archivo) = dialogos::elegir_json(marco, informe) {
-            self.exportar_con("Exportación JSON", |informe| {
-                exportar::a_json(informe, &archivo)?;
-                Ok(format!("JSON guardado en {}", archivo.display()))
+        if let Some(file) = dialogs::pick_json(frame, report) {
+            self.export_with("JSON export", |report| {
+                export::to_json(report, &file)?;
+                Ok(format!("JSON saved to {}", file.display()))
             });
         }
     }
 
-    pub fn exportar_con(
+    pub fn export_with(
         &mut self,
-        accion: &str,
-        guardar: impl FnOnce(&Informe) -> std::io::Result<String>,
+        action: &str,
+        save: impl FnOnce(&Report) -> std::io::Result<String>,
     ) {
-        let Some(mut copia) = self.estado.informe.clone() else {
+        let Some(mut copy) = self.state.report.clone() else {
             return;
         };
-        let hojas = copia.tablas.len();
-        analisis::bitacora::registrar(&mut copia, accion, &format!("{hojas} hojas"));
-        let resultado = guardar(&copia);
-        if resultado.is_ok() {
-            self.estado.informe = Some(copia);
+        let sheets = copy.tables.len();
+        analysis::audit_log::record(&mut copy, action, &format!("{sheets} sheets"));
+        let result = save(&copy);
+        if result.is_ok() {
+            self.state.report = Some(copy);
         }
-        self.terminar_exportacion(resultado);
+        self.finish_export(result);
     }
 
-    pub fn terminar_exportacion(&mut self, resultado: std::io::Result<String>) {
-        match resultado {
-            Ok(texto) => {
-                self.estado.sin_exportar = false;
-                self.avisar(texto, false);
+    pub fn finish_export(&mut self, result: std::io::Result<String>) {
+        match result {
+            Ok(text) => {
+                self.state.unexported = false;
+                self.notify(text, false);
             }
-            Err(e) => self.avisar(format!("No se pudo exportar: {e}"), true),
+            Err(e) => self.notify(format!("Could not export: {e}"), true),
         }
     }
 
-    pub fn vigilar_cierre(&mut self, ctx: &egui::Context) {
-        let cerrando = ctx.input(|i| i.viewport().close_requested());
-        if cerrando && self.estado.sin_exportar && !self.cierre_confirmado {
+    pub fn watch_close(&mut self, ctx: &egui::Context) {
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        if closing && self.state.unexported && !self.close_confirmed {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
-            self.pregunta = Some(Pregunta::Cerrar);
+            self.question = Some(Question::Close);
         }
     }
 
-    pub fn recibir_arrastre(&mut self, ctx: &egui::Context) {
-        let ruta = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
-        if let Some(ruta) = ruta.filter(|_| self.pregunta.is_none()) {
-            self.solicitar_apertura(ruta);
+    pub fn handle_drop(&mut self, ctx: &egui::Context) {
+        let path = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
+        if let Some(path) = path.filter(|_| self.question.is_none()) {
+            self.request_open(path);
         }
     }
 
-    fn preguntar(&mut self, ctx: &egui::Context) {
-        let (texto, aceptar) = match &self.pregunta {
+    fn ask(&mut self, ctx: &egui::Context) {
+        let (text, accept) = match &self.question {
             None => return,
-            Some(Pregunta::Abrir(_)) => (
-                "Hay cambios sin exportar. Si abres otro correo se perderán.",
-                "Abrir de todos modos",
+            Some(Question::Open(_)) => (
+                "There are unexported changes. They will be lost if you open another email.",
+                "Open anyway",
             ),
-            Some(Pregunta::Cerrar) => (
-                "Hay cambios sin exportar. Si cierras la aplicación se perderán.",
-                "Cerrar sin exportar",
+            Some(Question::Close) => (
+                "There are unexported changes. They will be lost if you close the application.",
+                "Close without exporting",
             ),
-            Some(Pregunta::Quitar(_)) => ("¿Quitar esta fila?", "Quitar fila"),
+            Some(Question::Remove(_)) => ("Remove this row?", "Remove row"),
         };
-        match dialogos::confirmar(ctx, texto, aceptar) {
-            Some(true) => self.confirmado(ctx),
-            Some(false) => self.pregunta = None,
+        match dialogs::confirm(ctx, text, accept) {
+            Some(true) => self.confirmed(ctx),
+            Some(false) => self.question = None,
             None => {}
         }
     }
 
-    fn confirmado(&mut self, ctx: &egui::Context) {
-        match self.pregunta.take() {
-            Some(Pregunta::Abrir(ruta)) => self.abrir(ruta),
-            Some(Pregunta::Cerrar) => {
-                self.cierre_confirmado = true;
+    fn confirmed(&mut self, ctx: &egui::Context) {
+        match self.question.take() {
+            Some(Question::Open(path)) => self.open(path),
+            Some(Question::Close) => {
+                self.close_confirmed = true;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
-            Some(Pregunta::Quitar(fila)) => self.estado.quitar_fila(fila),
+            Some(Question::Remove(row)) => self.state.remove_row(row),
             None => {}
         }
     }
 
-    pub fn dibujar(&mut self, ui: &mut egui::Ui) -> Option<Accion> {
-        let mut accion = None;
-        egui::Panel::top("barra").show(ui, |ui| {
-            ui.add_enabled_ui(!self.ocupada(), |ui| {
-                barra::superior(ui, &self.estado, &mut accion);
+    pub fn draw(&mut self, ui: &mut egui::Ui) -> Option<Action> {
+        let mut action = None;
+        egui::Panel::top("toolbar").show(ui, |ui| {
+            ui.add_enabled_ui(!self.busy(), |ui| {
+                toolbar::top(ui, &self.state, &mut action);
             });
-            self.mostrar_aviso(ui);
+            self.show_notice(ui);
         });
-        if self.ocupada() {
-            egui::CentralPanel::default().show(ui, inicio::analizando);
-            return accion;
+        if self.busy() {
+            egui::CentralPanel::default().show(ui, home::analyzing);
+            return action;
         }
-        if self.estado.informe.is_some() {
-            egui::Panel::bottom("pestanas").show(ui, |ui| {
-                barra::pestanas(ui, &self.estado, &mut accion);
+        if self.state.report.is_some() {
+            egui::Panel::bottom("tabs").show(ui, |ui| {
+                toolbar::tabs(ui, &self.state, &mut action);
             });
         }
         egui::CentralPanel::default().show(ui, |ui| {
-            let arrastrando = ui.input(|i| !i.raw.hovered_files.is_empty());
-            if self.estado.informe.is_none() {
-                inicio::mostrar(ui, arrastrando, &mut accion);
+            let dragging = ui.input(|i| !i.raw.hovered_files.is_empty());
+            if self.state.report.is_none() {
+                home::show(ui, dragging, &mut action);
                 return;
             }
-            if arrastrando {
-                ui.strong("Suelta el archivo para abrirlo");
+            if dragging {
+                ui.strong("Drop the file to open it");
             }
-            tabla::mostrar(ui, &mut self.estado, &mut accion);
+            table::show(ui, &mut self.state, &mut action);
         });
-        accion
+        action
     }
 
-    fn mostrar_aviso(&mut self, ui: &mut egui::Ui) {
-        let Some(aviso) = &self.aviso else { return };
-        let mut cerrar = false;
+    fn show_notice(&mut self, ui: &mut egui::Ui) {
+        let Some(notice) = &self.notice else { return };
+        let mut close = false;
         ui.horizontal_wrapped(|ui| {
-            if aviso.es_error {
-                let color = tema::color_error(ui.visuals().dark_mode);
-                ui.colored_label(color, &aviso.texto);
+            if notice.is_error {
+                let color = theme::error_color(ui.visuals().dark_mode);
+                ui.colored_label(color, &notice.text);
             } else {
-                ui.label(&aviso.texto);
+                ui.label(&notice.text);
             }
-            cerrar = ui.small_button("Ocultar").clicked();
+            close = ui.small_button("Hide").clicked();
         });
-        if cerrar {
-            self.aviso = None;
+        if close {
+            self.notice = None;
         }
     }
 }
 
 impl eframe::App for App {
-    fn logic(&mut self, ctx: &egui::Context, _marco: &mut eframe::Frame) {
-        self.vigilar_cierre(ctx);
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.watch_close(ctx);
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, marco: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.recoger_analisis();
-        if self.ocupada() {
+        self.poll_analysis();
+        if self.busy() {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
-        self.recibir_arrastre(&ctx);
-        if let Some(accion) = self.dibujar(ui) {
-            self.ejecutar(accion, marco);
+        self.handle_drop(&ctx);
+        if let Some(action) = self.draw(ui) {
+            self.run(action, frame);
             ctx.request_repaint();
         }
-        self.preguntar(&ctx);
+        self.ask(&ctx);
     }
 }
