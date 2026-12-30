@@ -1,10 +1,38 @@
 /target
+
 *.eml
-!/tests/fixtures/*.eml
+*.msg
+*.mbox
+*.pst
+*.ost
 
+*.csv
+*.json
+*.xlsx
+*.xls
 
-# Added by cargo
-#
-# already existing elements were commented out
+REPORTE_*.md
+/qa/
 
-#/target
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+id_rsa*
+id_ed25519*
+credentials*
+secrets*
+
+*.log
+*.dmp
+*.pdb
+*.bak
+*.tmp
+.vscode/
+.idea/
+.claude/settings.local.json
+CLAUDE.local.md
+Thumbs.db
+desktop.ini
