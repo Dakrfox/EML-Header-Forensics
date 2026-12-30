@@ -1,4 +1,4 @@
-pub mod analisis;
-pub mod exportar;
-pub mod modelo;
+pub mod analysis;
+pub mod export;
+pub mod model;
 pub mod ui;

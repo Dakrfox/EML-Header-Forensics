@@ -2,56 +2,56 @@
 
 EML Header Forensics is a lightweight desktop tool written in Rust that automates the repetitive part of email header investigations. Load an `.eml` file and it computes the file's SHA-256 hash, reconstructs the delivery path, extracts SPF, DKIM, DMARC and ARC results, and compares every sender identity against the From domain. The results fill a structured, defanged case table that analysts can review, complete and export to CSV or JSON. The tool gathers the evidence; the final verdict stays with the analyst.
 
-## Cómo se usa
+## How to use it
 
-1. Abre la aplicación.
-2. Pulsa **Abrir .eml** o arrastra el archivo a la ventana.
-3. Revisa las hojas con las pestañas de abajo y completa lo que falte.
-4. Pulsa **Exportar CSV** (un archivo por hoja, en una carpeta nueva) o **Exportar JSON** (todo en un archivo).
+1. Open the application.
+2. Click **Open .eml** or drag the file onto the window.
+3. Review the sheets with the tabs at the bottom and complete what is missing.
+4. Click **Export CSV** (one file per sheet, in a new folder) or **Export JSON** (everything in one file).
 
-El color de cada celda indica de dónde sale el dato:
+The color of each cell shows where the data comes from:
 
-| Color | Significado |
+| Color | Meaning |
 |---|---|
-| Azul | Extraído del correo |
-| Amarillo | Sugerido por la app: confírmalo |
-| Morado | Requiere una consulta en línea: rellénalo a mano |
-| Verde | Lo decides tú |
+| Blue | Extracted from the email |
+| Yellow | Suggested by the app: confirm it |
+| Purple | Needs an online lookup: fill it in by hand |
+| Green | You decide |
 
-## Qué rellena
+## What it fills in
 
-| Hoja | Contenido |
+| Sheet | Content |
 |---|---|
-| Caso | Hash, tamaño, asunto, fecha, cuenta receptora |
-| Ruta | Un salto por cada `Received`, con hora UTC y tiempo entre saltos |
-| Autenticación | SPF, DKIM, DMARC y ARC según el receptor |
-| Identidades | From, Sender, Reply-To, Return-Path, Message-ID... |
-| IPs, Dominios, IOCs | Indicadores encontrados en headers, cuerpo y adjuntos |
-| Hallazgos | Señales observables, siempre como hipótesis |
-| Bitácora | Lo que hizo la app, con hora UTC |
-| DNS | Vacía: se completa a mano |
+| Case | Hash, size, subject, date, receiving account |
+| Route | One hop per `Received`, with UTC time and time between hops |
+| Authentication | SPF, DKIM, DMARC and ARC according to the receiver |
+| Identities | From, Sender, Reply-To, Return-Path, Message-ID... |
+| IPs, Domains, IOCs | Indicators found in headers, body and attachments |
+| Findings | Observable signals, always as hypotheses |
+| Audit log | What the app did, with UTC time |
+| DNS | Empty: filled in by hand |
 
-## Privacidad y seguridad
+## Privacy and security
 
-- El correo se procesa en memoria: la app no lo guarda, no lo copia y no usa la red.
-- Los enlaces y adjuntos nunca se abren.
-- IPs, dominios, direcciones y enlaces se muestran defangeados (`example[.]com`, `hxxps://`).
-- La dirección del receptor se enmascara, con los fallos conocidos que se indican abajo, y los parámetros de los enlaces se omiten.
+- The email is processed in memory: the app does not save it, copy it or use the network.
+- Links and attachments are never opened.
+- IPs, domains, addresses and links are shown defanged (`example[.]com`, `hxxps://`).
+- The recipient's address is masked, with the known flaws described below, and link parameters are omitted.
 
-**Antes de publicar una exportación, revísala siempre.**
+**Always review an export before publishing it.**
 
-## Límites de la versión 0.1
+## Limitations of version 0.1
 
-**Versión en pruebas: todavía no la uses como única fuente en casos reales.** Comprueba a mano la hoja Autenticación, que puede omitir resultados o aceptar los de un remitente malicioso, y revisa que tu dirección no aparezca en lo exportado.
+**Test version: do not use it yet as your only source in real cases.** Check the Authentication sheet by hand, since it can miss results or accept those of a malicious sender, and make sure your address does not appear in what you export.
 
-- No consulta DNS, RDAP, ASN ni reputación.
-- No valida las firmas DKIM: muestra el resultado que anotó el servidor receptor.
-- Archivos de hasta 50 MB.
-- Probada solo en Windows 11.
+- It does not query DNS, RDAP, ASN or reputation.
+- It does not validate DKIM signatures: it shows the result recorded by the receiving server.
+- Files up to 50 MB.
+- Tested only on Windows 11.
 
-## Compilar desde el código
+## Build from source
 
-Necesitas [Rust](https://rustup.rs) y, en Windows, las Build Tools de C++ de Microsoft.
+You need [Rust](https://rustup.rs) and, on Windows, the Microsoft C++ Build Tools.
 
 ```powershell
 git clone https://github.com/Dakrfox/EML-Header-Forensics.git
@@ -59,28 +59,28 @@ cd EML-Header-Forensics
 cargo run
 ```
 
-Para crear el ejecutable final, en `target\release\eml-header-forensics.exe`:
+To create the final executable, at `target\release\eml-header-forensics.exe`:
 
 ```powershell
 cargo build --release
 ```
 
-Para ejecutar las pruebas:
+To run the tests:
 
 ```powershell
 cargo test
 ```
 
-## Estructura
+## Structure
 
 ```text
 src/
-├── main.rs        arranca la app
-├── lib.rs         declara los módulos
-├── modelo.rs      tipos comunes: Informe, Tabla, Celda
-├── analisis/      lee el .eml: un módulo por hoja
-├── exportar.rs    CSV y JSON
-└── ui/            la ventana
+├── main.rs        starts the app
+├── lib.rs         declares the modules
+├── model.rs       shared types: Report, Table, Cell
+├── analysis/      reads the .eml: one module per sheet
+├── export.rs      CSV and JSON
+└── ui/            the window
 ```
 
-La especificación completa está en [docs/ESPECIFICACION.md](docs/ESPECIFICACION.md).
+The full specification is in [docs/SPECIFICATION.md](docs/SPECIFICATION.md).
