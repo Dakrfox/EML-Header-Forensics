@@ -2,7 +2,7 @@ mod addresses;
 pub mod audit_log;
 mod authentication;
 mod case;
-mod dates;
+pub(crate) mod dates;
 mod defang;
 mod dns;
 mod domain;
@@ -21,9 +21,11 @@ mod privacy;
 mod received;
 mod rfc2047;
 mod route;
+mod targets;
 mod urls;
 
 use crate::model::{Report, Table};
+pub use targets::{MAX_HOSTS, Targets};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnalysisError {
@@ -45,6 +47,13 @@ impl std::fmt::Display for AnalysisError {
 impl std::error::Error for AnalysisError {}
 
 pub fn analyze(file_name: &str, bytes: &[u8]) -> Result<Report, AnalysisError> {
+    analyze_with_targets(file_name, bytes).map(|(report, _)| report)
+}
+
+pub fn analyze_with_targets(
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<(Report, Targets), AnalysisError> {
     if bytes.is_empty() {
         return Err(AnalysisError::Empty);
     }
@@ -96,7 +105,7 @@ pub fn analyze(file_name: &str, bytes: &[u8]) -> Result<Report, AnalysisError> {
     for warning in warnings {
         audit_log::record(&mut report, warning.action, &censor.clean(&warning.detail));
     }
-    Ok(report)
+    Ok((report, Targets::new(&domains, censor)))
 }
 
 struct Warning {

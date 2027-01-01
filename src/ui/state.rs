@@ -1,6 +1,11 @@
 use std::path::Path;
+use std::sync::Arc;
 
-use crate::model::{Cell, Report, Table};
+use crate::{
+    analysis::Targets,
+    lookup::Written,
+    model::{Cell, Report, Table},
+};
 
 pub const BYTE_LIMIT: u64 = 50 * 1024 * 1024;
 
@@ -10,6 +15,8 @@ pub struct State {
     pub sheet: usize,
     pub unexported: bool,
     pub generation: u64,
+    pub targets: Option<Arc<Targets>>,
+    pub written: Vec<Written>,
 }
 
 impl State {
@@ -18,6 +25,12 @@ impl State {
         self.sheet = 0;
         self.unexported = false;
         self.generation += 1;
+        self.targets = None;
+        self.written.clear();
+    }
+
+    pub fn has_hosts(&self) -> bool {
+        self.targets.as_ref().is_some_and(|t| !t.hosts.is_empty())
     }
 
     fn current_table_mut(&mut self) -> Option<&mut Table> {

@@ -14,6 +14,7 @@ These decisions override the text below when they do not match.
 10. **Limit:** 50 MB per file, enforced in the interface.
 11. **Drop-down lists and column filters:** not in version 1.
 12. **Language:** the app, its sheets and its exports are in English. The original template was in Spanish, so its texts are translated here.
+13. **CNAME lookup:** the one network feature. It runs only when the analyst clicks **Look up CNAMEs** and confirms; loading and exporting never use the network. Rules in §1.5.
 
 ---
 
@@ -26,7 +27,7 @@ Source: plantilla.txt (empty Excel template, in Spanish). This specification doe
 - **Field classes**
   - **AUTO**: the app extracts or calculates it from the .eml.
   - **SUGGESTED**: the app proposes the value; the analyst confirms or corrects it.
-  - **ONLINE**: empty in v1 (requires DNS, RDAP or reputation). Editable by hand.
+  - **ONLINE**: empty on load (requires DNS, RDAP or reputation). Editable by hand; only the CNAME lookup fills any (§1.5).
   - **ANALYST**: empty; the analyst writes it.
 - **Defang** on every visible or exported value (IP, domain, URL, email, IOC): `.` → `[.]`, `@` → `[@]`, `http` → `hxxp`. `https` → `hxxps` (own decision, see Open questions).
 - **Fixed texts**: copied literally from the template.
@@ -104,7 +105,15 @@ Fixed rows (A2:A13): `From (display name)`, `From (address)`, `Sender`, `Reply-T
 `To` and `Delivered-To` are masked in export (§4).
 
 ### 1.5 DNS sheet
-No rows in v1. All columns ONLINE except the last three.
+No rows on load. All columns ONLINE except the last three, which the analyst writes in rows added by hand.
+
+**CNAME lookup** (manual, after a confirmation that lists the hosts):
+
+- Hosts: those actually seen in the email (headers and links), without IP addresses, link text domains or repeats; at most 50. A host that contains the recipient's address in a form the app masks is not queried.
+- One CNAME query per name, with a final dot (no search suffixes), using the system's DNS servers over UDP/TCP. Names pointed to are followed, up to 8 queries per host, stopping on a loop or on a target that contains the recipient's address.
+- Limits: 5 seconds per query, 60 seconds overall, 8 hosts at a time.
+- One row per queried name: defanged name and answer, `CNAME`, TTL, UTC time, `hickory-resolver`, purpose, and the status in Notes (`CNAME found`, `No CNAME record`, `Name does not exist (NXDOMAIN)`, `Timed out`, `Lookup failed: …`, `Not queried: …`).
+- Running it again updates the rows it wrote. Rows added or edited by the analyst are kept, and a failed retry does not replace an earlier answer. The Audit log records each lookup.
 
 | Column | Class | Source / rule |
 |---|---|---|
@@ -225,7 +234,7 @@ Every action of the app is recorded automatically (AUTO). The analyst adds their
 
 - The .eml is read and processed only in memory. No temporary files, no cache, no copy, no file history.
 - Writes happen only in the export folder chosen by the user.
-- No network: no DNS, RDAP, reputation or any other lookup. No link is opened.
+- No network on load or export. The only network use is the CNAME lookup the analyst starts and confirms (§1.5): no RDAP, reputation or any other lookup. No link is opened.
 - Sanitization: `Delivered-To` and `To` are masked in export (e.g. `j***@domain[.]com`). A switch in the UI shows the full value.
 - CSV: cells starting with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with `'`.
 - JSON: a single UTF-8 file. Shape: `{"meta": {...}, "sheets": {"Case": [{"Field": ..., "Value": ...}], ...}}`. Fixed rows included; empty fields as `""`.
@@ -238,7 +247,7 @@ Every action of the app is recorded automatically (AUTO). The analyst adds their
 - Lists as drop-downs; hovering over a header shows `Where it comes from`.
 - Load by dragging or with a file picker. The `Export` button opens a folder picker and writes one CSV per sheet plus the JSON.
 - Texts in English.
-- Lightweight: fast startup and no network dependencies.
+- Lightweight: fast startup; nothing depends on the network except the manual CNAME lookup.
 
 ## 6. Acceptance criteria
 
@@ -265,7 +274,7 @@ Every action of the app is recorded automatically (AUTO). The analyst adds their
 
 ## 7. Out of scope (v1)
 
-- DNS, RDAP, reputation and any network lookups.
+- RDAP, reputation and any network lookup other than the manual CNAME lookup.
 - Opening links or attachments.
 - Export to .xlsx or .docx.
 - Automatic findings.

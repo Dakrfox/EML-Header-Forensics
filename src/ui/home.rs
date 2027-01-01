@@ -29,15 +29,16 @@ pub fn show(ui: &mut egui::Ui, dragging: bool, action: &mut Option<Action>) {
                 }
                 ui.add_space(20.0);
                 ui.label("The email is processed only on this computer: it is not sent or saved.");
+                ui.label("The network is used only if you ask for a CNAME lookup and confirm it.");
             });
         });
 }
 
-pub fn analyzing(ui: &mut egui::Ui) {
+pub fn busy(ui: &mut egui::Ui, message: &str) {
     ui.vertical_centered(|ui| {
         ui.add_space((ui.available_height() / 2.0 - 40.0).max(0.0));
         ui.spinner();
         ui.add_space(10.0);
-        ui.label("Analyzing the email...");
+        ui.label(message);
     });
 }

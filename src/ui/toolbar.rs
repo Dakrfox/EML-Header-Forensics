@@ -8,7 +8,7 @@ use crate::model::Origin;
 const LEGEND: [(Origin, &str); 4] = [
     (Origin::Auto, "extracted"),
     (Origin::Suggested, "suggested (confirm)"),
-    (Origin::Online, "needs an online lookup"),
+    (Origin::Online, "online lookup"),
     (Origin::Analyst, "you decide"),
 ];
 
@@ -26,6 +26,17 @@ pub fn top(ui: &mut egui::Ui, state: &State, action: &mut Option<Action>) {
                 *action = Some(Action::ExportJson);
             }
         });
+        let lookup = egui::Button::new("Look up CNAMEs");
+        let response = ui.add_enabled(state.has_hosts(), lookup);
+        if response.clicked() {
+            *action = Some(Action::RequestLookup);
+        }
+        if let Some(t) = state.targets.as_ref().filter(|t| t.skipped > 0) {
+            response.on_disabled_hover_text(format!(
+                "Skipped: {} host(s) that contain the recipient's address.",
+                t.skipped
+            ));
+        }
         ui.separator();
         theme_selector(ui);
     });

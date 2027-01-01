@@ -293,3 +293,39 @@ fn analyzes_in_the_background_and_keeps_the_report_on_failure() {
     assert!(app.notice.as_ref().is_some_and(|a| a.is_error));
     assert_eq!(app.state.report, Some(report));
 }
+
+#[test]
+fn the_lookup_asks_first_and_lands_only_in_its_report() {
+    let analyzed =
+        || crate::analysis::analyze_with_targets("p.eml", b"From: a@example.com\n").expect("email");
+    let mut app = App::default();
+    app.request_lookup();
+    assert!(
+        app.question.is_none(),
+        "nothing to look up without a report"
+    );
+
+    let (report, targets) = analyzed();
+    let targets = std::sync::Arc::new(targets);
+    app.state.load(report.clone());
+    app.state.targets = Some(targets.clone());
+    app.request_lookup();
+    assert!(matches!(app.question, Some(Question::Lookup)));
+    assert!(!app.busy(), "nothing runs before the confirmation");
+    let ctx = egui::Context::default();
+    run(&ctx, input(vec![]), |ui| {
+        app.draw(ui);
+    });
+
+    let stale = std::sync::Arc::new(analyzed().1);
+    app.finish_lookup(&stale, Ok(Vec::new()));
+    assert_eq!(app.state.report, Some(report.clone()));
+    assert!(!app.state.unexported);
+
+    app.finish_lookup(&targets, Ok(Vec::new()));
+    assert_ne!(app.state.report, Some(report));
+    assert!(app.state.unexported);
+
+    app.state.load(demo());
+    assert!(app.state.targets.is_none() && app.state.written.is_empty());
+}
