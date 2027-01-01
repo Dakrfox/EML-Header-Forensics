@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
@@ -6,12 +7,17 @@ use eframe::egui::{self, ViewportCommand};
 
 use super::state::{State, read_email};
 use super::{dialogs, home, table, theme, toolbar};
-use crate::{analysis, export, model::Report};
+use crate::{
+    analysis::{self, Targets},
+    export, lookup,
+    model::Report,
+};
 
 pub enum Action {
     RequestOpen,
     ExportCsv,
     ExportJson,
+    RequestLookup,
     GoToSheet(usize),
     AddRow,
     RequestRemove(usize),
@@ -22,6 +28,7 @@ pub enum Question {
     Open(PathBuf),
     Close,
     Remove(usize),
+    Lookup,
 }
 
 pub struct Notice {
@@ -35,12 +42,16 @@ pub struct App {
     pub question: Option<Question>,
     pub notice: Option<Notice>,
     close_confirmed: bool,
-    analyzing: Option<Receiver<Result<Report, String>>>,
+    analyzing: Option<Receiver<Analysis>>,
+    looking_up: Option<(Arc<Targets>, Receiver<LookupResult>)>,
 }
 
-fn analyze_file(path: &Path) -> Result<Report, String> {
+type Analysis = Result<(Report, Targets), String>;
+type LookupResult = Result<Vec<lookup::Step>, String>;
+
+fn analyze_file(path: &Path) -> Analysis {
     let (name, bytes) = read_email(path)?;
-    analysis::analyze(&name, &bytes).map_err(|e| e.to_string())
+    analysis::analyze_with_targets(&name, &bytes).map_err(|e| e.to_string())
 }
 
 impl App {
@@ -56,7 +67,66 @@ impl App {
     }
 
     pub fn busy(&self) -> bool {
-        self.analyzing.is_some()
+        self.analyzing.is_some() || self.looking_up.is_some()
+    }
+
+    pub fn request_lookup(&mut self) {
+        if !self.busy() && self.state.has_hosts() {
+            self.question = Some(Question::Lookup);
+        }
+    }
+
+    fn start_lookup(&mut self) {
+        let Some(targets) = self.state.targets.clone() else {
+            return;
+        };
+        let (sender, receiver) = channel();
+        let queried = targets.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(lookup::run(queried));
+        });
+        self.looking_up = Some((targets, receiver));
+        self.notice = None;
+    }
+
+    pub fn poll_lookup(&mut self) {
+        let Some((_, receiver)) = &self.looking_up else {
+            return;
+        };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("The lookup was interrupted.".to_owned()),
+        };
+        if let Some((targets, _)) = self.looking_up.take() {
+            self.finish_lookup(&targets, result);
+        }
+    }
+
+    pub fn finish_lookup(&mut self, targets: &Arc<Targets>, result: LookupResult) {
+        let current = self.state.targets.as_ref();
+        if !current.is_some_and(|t| Arc::ptr_eq(t, targets)) {
+            return;
+        }
+        let Some(report) = &mut self.state.report else {
+            return;
+        };
+        match result {
+            Ok(steps) => {
+                lookup::record(report, &mut self.state.written, targets, &steps);
+                self.state.generation += 1;
+                self.notify(
+                    "CNAME lookup finished: see the DNS sheet.".to_owned(),
+                    false,
+                );
+            }
+            Err(e) => {
+                let text = format!("CNAME lookup failed: {}", targets.show(&e));
+                analysis::audit_log::record(report, "CNAME lookup", &text);
+                self.notify(text, true);
+            }
+        }
+        self.state.unexported = true;
     }
 
     fn open(&mut self, path: PathBuf) {
@@ -79,7 +149,10 @@ impl App {
         };
         self.analyzing = None;
         match result {
-            Ok(report) => self.state.load(report),
+            Ok((report, targets)) => {
+                self.state.load(report);
+                self.state.targets = Some(Arc::new(targets));
+            }
             Err(text) => self.notify(text, true),
         }
     }
@@ -97,6 +170,7 @@ impl App {
             }
             Action::ExportCsv => self.export_csv(frame),
             Action::ExportJson => self.export_json(frame),
+            Action::RequestLookup => self.request_lookup(),
             Action::GoToSheet(sheet) => self.state.sheet = sheet,
             Action::AddRow => self.state.add_row(),
             Action::RequestRemove(row) => self.question = Some(Question::Remove(row)),
@@ -188,8 +262,15 @@ impl App {
                 "Close without exporting",
             ),
             Some(Question::Remove(_)) => ("Remove this row?", "Remove row"),
+            Some(Question::Lookup) => ("", "Look up"),
         };
-        match dialogs::confirm(ctx, text, accept) {
+        let answer = match (&self.question, &self.state.targets) {
+            (Some(Question::Lookup), Some(targets)) => {
+                dialogs::confirm_lookup(ctx, targets, accept)
+            }
+            _ => dialogs::confirm(ctx, text, accept),
+        };
+        match answer {
             Some(true) => self.confirmed(ctx),
             Some(false) => self.question = None,
             None => {}
@@ -204,6 +285,7 @@ impl App {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             Some(Question::Remove(row)) => self.state.remove_row(row),
+            Some(Question::Lookup) => self.start_lookup(),
             None => {}
         }
     }
@@ -217,7 +299,11 @@ impl App {
             self.show_notice(ui);
         });
         if self.busy() {
-            egui::CentralPanel::default().show(ui, home::analyzing);
+            let message = match self.looking_up {
+                Some(_) => "Looking up CNAMEs...",
+                None => "Analyzing the email...",
+            };
+            egui::CentralPanel::default().show(ui, |ui| home::busy(ui, message));
             return action;
         }
         if self.state.report.is_some() {
@@ -265,6 +351,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_analysis();
+        self.poll_lookup();
         if self.busy() {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
